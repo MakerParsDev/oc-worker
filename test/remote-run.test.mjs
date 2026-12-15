@@ -11,3 +11,29 @@ test('model selection uses only runtime-listed free catalog candidates',()=>{con
 test('explicit model must match verified free candidate',()=>{const c={opencode:{models:{free:model}}};assert.throws(()=>selectModel(c,['opencode/free'],'opencode/missing'));});
 test('model failures not classified as success',()=>{for(const err of [{status:1,stderr:'error'}, {status:0,stdout:'{"type":"error","error":"Oops"}'}, {status:1,stderr:'provider.free-limit'}])assert.notEqual(classifyModelOutput(err).status,'succeeded');});
 test('smoke verifies answer',()=>{const item=x=>JSON.stringify({type:'text',part:{text:x}});assert.equal(classifyModelOutput({status:0,stdout:item('330')},true).status,'succeeded');assert.equal(classifyModelOutput({status:0,stdout:item('333')},true).status,'unexpected_answer');});
+import {runTask} from '../src/remote-run.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+test('smoke records sanitized telemetry and confirms actual model response',async()=>{
+ const home=mkdtempSync(join(tmpdir(),'oc-telemetry-'));
+ const captured=[];
+ const fakeRun=(_command,args)=>{
+  if(args.includes('--version'))return {status:0,stdout:'opencode v2.5.1'};
+  if(args.includes('models'))return {status:0,stdout:'opencode/muse-ember-1.1-free\n'};
+  throw new Error('Unexpected sync call');
+ };
+ const model={name:'Muse',cost:{input:0,output:0},tool_call:true,modalities:{input:['text']},limit:{context:200000,output:1000}};
+ try{
+  const result=await runTask({mode:'smoke',profile:'review',model:'opencode/muse-ember-1.1-free'},{
+   home,root:resolve('.'),target:resolve('.'),run:fakeRun,catalog:async()=>({opencode:{models:{'muse-ember-1.1-free':model}}}),
+   runModel:async(_cmd,_args,_options,onLine)=>{
+     const line=JSON.stringify({type:'text',part:{text:'330'}});
+     onLine(line);return {status:0,stdout:line+'\n',stderr:''};
+   },
+   sinkFactory:()=>({onLine:line=>captured.push(line)})
+  });
+  assert.equal(result.status,'succeeded');assert.equal(result.modelExecuted,true);
+  assert.equal(captured.length,1);
+ }finally{rmSync(home,{recursive:true,force:true});}
+});

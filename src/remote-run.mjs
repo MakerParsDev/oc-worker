@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { getProfile,validateProfile } from './profiles.mjs';
 import { fetchCatalog,freeCatalog } from './catalog.mjs';
+import { createTelemetrySink, streamOpenCode } from './telemetry.mjs';
 
 const allowedOwners = new Set(['oaslananka','parsfilo']);
 export function validateTask(raw) {
@@ -61,7 +62,7 @@ function exec(command,args,options={}) {
   return spawnSync(command,args,{encoding:'utf8',timeout:240000,maxBuffer:8*1024*1024,windowsHide:true,...options});
 }
 export async function runTask(task,{root=resolve('.'),target=resolve('target'),home=process.env.OC_WORKER_HOME,run=exec,
-  catalog=fetchCatalog}={}) {
+  catalog=fetchCatalog, runModel=streamOpenCode, sinkFactory=createTelemetrySink}={}) {
   const validated=validateTask(task);
   if(!home)throw new TypeError('Missing private worker home');
   const output=join(root,'output');
@@ -86,8 +87,9 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
     'Synthetic arithmetic check. Do not use tools or inspect files. Reply only with the decimal result of 17 * 19 + 7.':
     validated.prompt+'\nDo not create commits, publish, or change git remotes. Keep modifications within this checkout. Run relevant tests.';
   cmd.push(prompt);
-  const generated=run('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
-    GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}});
+  const sink=sinkFactory(output);
+  const generated=await runModel('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
+    GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}},line=>sink.onLine(line));
   const outcome=classifyModelOutput(generated,validated.mode==='smoke');
   result.modelExecuted=true;
   result.status=outcome.status;
