@@ -73,3 +73,14 @@ test('effective configuration is summarized without printing provider secrets',(
  assert.equal(result.configEvidence.instructionsConfigured,true);
  assert.doesNotMatch(JSON.stringify(result),/SECRET/);
 });
+
+test('MCP is checked against the isolated server instead of a shared service',()=>{
+ const seen=[];
+ verifyProfile('ui',{home:'fake',run:(_cmd,args)=>{
+  seen.push(args);
+  if(args[0]==='mcp')return {status:0,stdout:'chrome-devtools connected'};
+  if(args.includes('skill.list'))return {status:0,stdout:'{"data":[{"id":"product-acceptance"},{"id":"web-design-guidelines"}]}'};
+  return {status:0,stdout:'[]'};
+ }});
+ assert.ok(seen[0].includes('--standalone'));
+});

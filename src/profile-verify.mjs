@@ -45,7 +45,7 @@ export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd
   const warnings=[];
   let connectedMcp=[];
   if(profile.mcp.length){
-    const servers=run('opencode',['mcp','list'],{env,cwd,timeout:50000});
+    const servers=run('opencode',['mcp','list','--standalone'],{env,cwd,timeout:50000});
     if(servers.status===0 && !servers.error){
       try {verifyMcpOutput(servers.stdout,profile.mcp);connectedMcp=[...profile.mcp];}
       catch {warnings.push('mcp_disconnected');}
