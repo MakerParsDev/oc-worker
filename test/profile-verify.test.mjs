@@ -1,3 +1,4 @@
+import {join,resolve} from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verifyMcpOutput,verifySkillOutput,verifyProfile} from '../src/profile-verify.mjs';
@@ -12,7 +13,10 @@ test('MCP server requires connected result on same line',()=>{
 test('all profile skills must be genuinely discovered',()=>{
  const result=verifyProfile('review',{home:'fake-home',run:(_c,args)=>{
   if(args[0]==='api' && args.includes('skill.list'))return {status:0,stdout:'{"data":[{"id":"pr-code-review"},{"id":"repository-audit"}]}'};
-  if(args.includes('config.get'))return {status:0,stdout:'{"data":{}}'};
+  if(args.includes('config.get'))return {status:0,stdout:JSON.stringify([{
+   type:'document',path:join(resolve('target'),'.opencode','opencode.json'),
+   info:{skills:['/tmp/skills'],instructions:['x','y'],mcp:{servers:{}}}
+  }])};
   throw new Error('Unexpected CLI call');
  }});
  assert.equal(result.runtimeRegistrationVerified,true);
@@ -58,9 +62,10 @@ test('MCP connection errors remain explicit while bootstrap stays observable',()
 
 test('effective configuration is summarized without printing provider secrets',()=>{
  const result=verifyProfile('ui',{home:'x',cwd:'/tmp/target',run:(_cmd,args)=>{
-  if(args.includes('config.get'))return {status:0,stdout:JSON.stringify({location:{directory:'/tmp/target'},data:{
-   mcp:{servers:{'chrome-devtools':{type:'local',api_key:'SECRET'}}},
-   skills:['/tmp/target/.opencode/skills'],instructions:['a','b'],token:'SECRET'}})};
+  if(args.includes('config.get'))return {status:0,stdout:JSON.stringify([{type:'document',
+   path:join('/tmp/target','.opencode','opencode.json'),
+   info:{mcp:{servers:{'chrome-devtools':{type:'local',api_key:'SECRET'}}},
+    skills:['/tmp/target/.opencode/skills'],instructions:['a','b'],token:'SECRET'}}])};
   if(args[0]==='mcp')return {status:0,stdout:'chrome-devtools connected'};
   return {status:0,stdout:JSON.stringify({data:[{id:'product-acceptance'},{id:'web-design-guidelines'}]})};
  }});

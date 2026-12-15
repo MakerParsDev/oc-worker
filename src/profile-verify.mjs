@@ -60,23 +60,35 @@ export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd
   }else warnings.push('skill_api_unavailable');
   const inspect=run('opencode',['api','--standalone','config.get','--param',
     'location[directory]='+cwd],{env,cwd,timeout:30000});
-  const configEvidence={loaded:false,locationMatches:false,hasMcpConfig:false,
-    skillsConfigured:false,instructionsConfigured:false};
+  const configEvidence={loaded:false,sourceCount:0,projectLoaded:false,
+    globalLoaded:false,hasMcpConfig:false,skillsConfigured:false,instructionsConfigured:false};
   if(inspect.status===0 && !inspect.error){
     try{
+      // config.get returns an array of configuration sources, not a merged config object.
       const parsed=JSON.parse(inspect.stdout);
-      const data=parsed.data??{};
+      const sources=Array.isArray(parsed)?parsed:[];
       configEvidence.loaded=true;
-      configEvidence.locationMatches=typeof parsed.location?.directory==='string' &&
-        resolve(parsed.location.directory)===resolve(cwd);
-      configEvidence.hasMcpConfig=profile.mcp.every(id=>Object.hasOwn(data.mcp?.servers??{},id));
-      configEvidence.skillsConfigured=Array.isArray(data.skills) && data.skills.length>0;
-      configEvidence.instructionsConfigured=Array.isArray(data.instructions) &&
-        data.instructions.length>=profile.skills.length;
+      configEvidence.sourceCount=sources.length;
+      const projectPath=resolve(join(cwd,'.opencode','opencode.json'));
+      const globalPath=resolve(join(home,'.config','opencode','opencode.json'));
+      const exact=path=>sources.find(item=>item?.type==='document' &&
+        typeof item.path==='string' && resolve(item.path)===path);
+      const project=exact(projectPath);
+      configEvidence.projectLoaded=Boolean(project);
+      configEvidence.globalLoaded=Boolean(exact(globalPath));
+      if(project){
+        const info=project.info??{};
+        configEvidence.hasMcpConfig=profile.mcp.every(id=>Object.hasOwn(info.mcp?.servers??{},id));
+        configEvidence.skillsConfigured=Array.isArray(info.skills) && info.skills.length>0;
+        configEvidence.instructionsConfigured=Array.isArray(info.instructions) &&
+          info.instructions.length>=profile.skills.length;
+      }
     }catch{warnings.push('config_probe_invalid');}
   }else warnings.push('config_api_unavailable');
   const runtimeRegistrationVerified=discoveredSkills.length===profile.skills.length &&
-    connectedMcp.length===profile.mcp.length;
+    connectedMcp.length===profile.mcp.length && configEvidence.projectLoaded &&
+    configEvidence.hasMcpConfig && configEvidence.skillsConfigured &&
+    configEvidence.instructionsConfigured;
   return {version:1,profile:name,discoveredSkills,connectedMcp,
     installedSkillIds:profile.skills,
     expectedMcp:profile.mcp,runtimeRegistrationVerified,
