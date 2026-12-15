@@ -9,7 +9,7 @@ export function verifySkillOutput(output, skills){
   const listed=new Set();
   try {
     const rows=JSON.parse(text);
-    const arr=Array.isArray(rows)?rows:Array.isArray(rows.skills)?rows.skills:[];
+    const arr=Array.isArray(rows)?rows:Array.isArray(rows.skills)?rows.skills:Array.isArray(rows.data)?rows.data:[];
     for(const row of arr){
       for(const key of ['id','name','slug']){
         if(typeof row?.[key]==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row[key]))listed.add(row[key]);
@@ -40,7 +40,7 @@ export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd
   if(typeof home!=='string' || !home)throw new Error('Worker home missing');
   const profile=validateProfile(getProfile(name));
   const env={...process.env,HOME:home,GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
-  const skills=run('opencode',['debug','skill'],{env,cwd,timeout:30000});
+  const skills=run('opencode',['api','--standalone','skill.list'],{env,cwd,timeout:30000});
   if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
   verifySkillOutput(skills.stdout,profile.skills);
   if(profile.mcp.length){

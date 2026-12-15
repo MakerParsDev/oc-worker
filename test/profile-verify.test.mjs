@@ -11,14 +11,14 @@ test('MCP server requires connected result on same line',()=>{
 });
 test('all profile skills must be genuinely discovered',()=>{
  const result=verifyProfile('review',{home:'fake-home',run:(_c,args)=>{
-  if(args[1]==='skill')return {status:0,stdout:'[{"id":"pr-code-review"},{"id":"repository-audit"}]'};
+  if(args[0]==='api' && args.includes('skill.list'))return {status:0,stdout:'{"data":[{"id":"pr-code-review"},{"id":"repository-audit"}]}'};
   throw new Error('Unexpected MCP call');
  }});
  assert.equal(result.runtimeRegistrationVerified,true);
  assert.equal(result.modelExecuted,false);
 });
 test('ui profile requires both skills and MCP connected state',()=>{
- const run=(_c,args)=>args[0]==='debug'?
+ const run=(_c,args)=>args[0]==='api'?
  {status:0,stdout:'[{"id":"product-acceptance"},{"id":"web-design-guidelines"}]'}:
  {status:0,stdout:'✓ chrome-devtools connected'};
  assert.deepEqual(verifyProfile('ui',{home:'fake-home',run}).connectedMcp,['chrome-devtools']);
