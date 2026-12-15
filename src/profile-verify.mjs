@@ -1,0 +1,60 @@
+import {spawnSync} from 'node:child_process';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {getProfile,validateProfile} from './profiles.mjs';
+function clean(text) {return String(text??'').replace(/\x1b\[[0-9;]*m/g,'');}
+export function verifySkillOutput(output, skills){
+  const text=clean(output);
+  if(!text.trim())throw new Error('OpenCode returned no discoverable skills');
+  const listed=new Set();
+  try {
+    const rows=JSON.parse(text);
+    const arr=Array.isArray(rows)?rows:Array.isArray(rows.skills)?rows.skills:[];
+    for(const row of arr){
+      for(const key of ['id','name','slug']){
+        if(typeof row?.[key]==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row[key]))listed.add(row[key]);
+      }
+    }
+  }catch{}
+  const lines=text.split(/\r?\n/);
+  for(const skill of skills){
+    const pattern=new RegExp('(^|[\\s"\\\':])'+skill+'($|[\\s"\\\',:])');
+    const present=listed.has(skill) || lines.some(line=>pattern.test(line));
+    if(!present)throw new Error('Required OpenCode skill not discovered: '+skill);
+  }
+  return skills;
+}
+export function verifyMcpOutput(output, servers){
+  const lines=clean(output).split(/\r?\n/);
+  for(const id of servers){
+    const line=lines.find(line=>new RegExp('(^|\\s)'+id+'(\\s|$)').test(line));
+    if(!line || !/\bconnected\b/i.test(line) || /\b(disconnected|failed|error|needs authentication|pending)\b/i.test(line))
+      throw new Error('Required MCP server not connected: '+id);
+  }
+  return servers;
+}
+function exec(command,args,options={}){
+  return spawnSync(command,args,{encoding:'utf8',timeout:50000,maxBuffer:1e6,windowsHide:true,...options});
+}
+export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd=resolve('target')}={}){
+  if(typeof home!=='string' || !home)throw new Error('Worker home missing');
+  const profile=validateProfile(getProfile(name));
+  const env={...process.env,HOME:home,GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
+  const skills=run('opencode',['debug','skill'],{env,cwd,timeout:30000});
+  if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
+  verifySkillOutput(skills.stdout,profile.skills);
+  if(profile.mcp.length){
+    const servers=run('opencode',['mcp','list'],{env,cwd,timeout:50000});
+    if(servers.status!==0 || servers.error)throw new Error('OpenCode MCP list command failed');
+    verifyMcpOutput(servers.stdout,profile.mcp);
+  }
+  return {version:1,profile:name,discoveredSkills:profile.skills,
+    connectedMcp:profile.mcp,runtimeRegistrationVerified:true,modelExecuted:false};
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  try{
+    const [profile,...rest]=process.argv.slice(2);
+    if(!profile || rest.length)throw new TypeError('Usage: node src/profile-verify.mjs PROFILE');
+    console.log(JSON.stringify(verifyProfile(profile)));
+  }catch(error){console.error(error.message);process.exitCode=1;}
+}

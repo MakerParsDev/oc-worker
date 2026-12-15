@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyMcpOutput,verifySkillOutput,verifyProfile} from '../src/profile-verify.mjs';
+test('skills are verified by exact ID, not name substrings',()=>{
+ assert.deepEqual(verifySkillOutput('[{"id":"repo-assurance","name":"Repository Assurance"}]', ['repo-assurance']),['repo-assurance']);
+ assert.throws(()=>verifySkillOutput('[{"id":"repo-assurance-extra"}]',['repo-assurance']),/not discovered/);
+});
+test('MCP server requires connected result on same line',()=>{
+ assert.deepEqual(verifyMcpOutput('✓ chrome-devtools connected',['chrome-devtools']),['chrome-devtools']);
+ for(const s of ['✗ chrome-devtools failed','chrome-devtools pending','other-server connected\nchrome-devtools disconnected'])assert.throws(()=>verifyMcpOutput(s,['chrome-devtools']),/not connected/);
+});
+test('all profile skills must be genuinely discovered',()=>{
+ const result=verifyProfile('review',{home:'fake-home',run:(_c,args)=>{
+  if(args[1]==='skill')return {status:0,stdout:'[{"id":"pr-code-review"},{"id":"repository-audit"}]'};
+  throw new Error('Unexpected MCP call');
+ }});
+ assert.equal(result.runtimeRegistrationVerified,true);
+ assert.equal(result.modelExecuted,false);
+});
+test('ui profile requires both skills and MCP connected state',()=>{
+ const run=(_c,args)=>args[0]==='debug'?
+ {status:0,stdout:'[{"id":"product-acceptance"},{"id":"web-design-guidelines"}]'}:
+ {status:0,stdout:'✓ chrome-devtools connected'};
+ assert.deepEqual(verifyProfile('ui',{home:'fake-home',run}).connectedMcp,['chrome-devtools']);
+});
+test('unavailable runtime skill command fails closed',()=>{
+ assert.throws(()=>verifyProfile('developer',{home:'fake',run:()=>({status:1,stdout:''})}),/command failed/);
+});

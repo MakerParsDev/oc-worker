@@ -91,6 +91,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$OC_WORKER_HOME"
           node src/bootstrap.mjs "$OC_PROFILE"
+      - name: Verify runtime skill and MCP registrations
+        env:
+          OC_PROFILE: ${{ inputs.profile }}
+          OC_WORKER_HOME: ${{ runner.temp }}/oc-worker-home
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          node src/profile-verify.mjs "$OC_PROFILE" | tee output/profile-check.json
       - name: Execute public pilot
         env:
           OC_MODE: ${{ inputs.mode }}
@@ -110,5 +119,6 @@ jobs:
             output/result.json
             output/patch.diff
             output/events.jsonl
+            output/profile-check.json
           if-no-files-found: warn
           retention-days: 7
