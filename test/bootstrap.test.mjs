@@ -32,3 +32,14 @@ test('missing required tool refuses to claim ready',()=>{
  try{assert.throws(()=>prepareProfile('developer',{home,root:resolve('.'),execute:()=>false}),/tool unavailable/);}
  finally{rmSync(home,{recursive:true,force:true});}
 });
+test('CI profile installs pinned zizmor into an isolated Python environment',()=>{
+ const home=mkdtempSync(join(tmpdir(),'oc-bootstrap-'));
+ try{
+   const commands=[];let passed=false;
+   const execute=(argv)=>{commands.push(argv);if(argv[0]==='zizmor' && !passed)return false;if(argv[0].includes('pip') && argv.includes('zizmor==1.33.1'))passed=true;return true;};
+   const result=prepareProfile('ci',{home,root:resolve('.'),execute});
+   assert.equal(result.profileReady,true);
+   assert.ok(commands.some(args=>args[0]==='python3' && args[1]==='-m' && args[2]==='venv'));
+   assert.ok(commands.some(args=>args.includes('zizmor==1.33.1')));
+ }finally{rmSync(home,{recursive:true,force:true});}
+});

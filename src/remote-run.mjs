@@ -81,6 +81,7 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   result.model=model;
   const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'?'plan':'build',
     '--format','json'];
+  if(validated.mode==='task')cmd.push('--auto');
   const prompt=validated.mode==='smoke'?
     'Synthetic arithmetic check. Do not use tools or inspect files. Reply only with the decimal result of 17 * 19 + 7.':
     validated.prompt+'\nDo not create commits, publish, or change git remotes. Keep modifications within this checkout. Run relevant tests.';

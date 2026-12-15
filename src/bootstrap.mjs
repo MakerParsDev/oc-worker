@@ -9,7 +9,7 @@ export const toolSpecs = Object.freeze({
   node:{check:['node','--version']},
   playwright:{install:['npm','install','--global','@playwright/cli@0.1.26'],check:['playwright-cli','--version']},
   actionlint:{install:['go','install','github.com/rhysd/actionlint/cmd/actionlint@v1.7.12'],check:['actionlint','--version']},
-  zizmor:{install:['cargo','install','--locked','zizmor','--version','1.33.1'],check:['zizmor','--version']},
+  zizmor:{install:['python3','-m','venv','<isolated-zizmor>'],check:['zizmor','--version']},
   'osv-scanner':{install:['go','install','github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1'],check:['osv-scanner','--version']}
 });
 export const mcpSpecs=Object.freeze({
@@ -43,12 +43,17 @@ export function prepareProfile(name, {home, root, execute=run, env=process.env}=
   const isolated=resolve(home);
   mkdirSync(join(isolated,'.config','opencode','skills'),{recursive:true,mode:0o700});
   const runtimeEnv={...env,HOME:isolated,PATH:[
-    join(isolated,'go','bin'),join(isolated,'.cargo','bin'),env.PATH??''].join(process.platform==='win32'?';':':')};
+    join(isolated,'.venvs','zizmor','bin'),join(isolated,'go','bin'),env.PATH??''].join(process.platform==='win32'?';':':')};
   const tools=[];
   for(const command of commands) {
     if(command.kind==='tool') {
       if(!execute(command.check,runtimeEnv)) {
-        if(!command.install || !execute(command.install,runtimeEnv) || !execute(command.check,runtimeEnv))
+        if(command.name==='zizmor') {
+          const venv=join(isolated,'.venvs','zizmor');
+          if(!execute(['python3','-m','venv',venv],runtimeEnv) ||
+             !execute([join(venv,'bin','pip'),'install','--disable-pip-version-check','zizmor==1.33.1'],runtimeEnv) ||
+             !execute(command.check,runtimeEnv)) throw new Error('Required tool unavailable: zizmor');
+        } else if(!command.install || !execute(command.install,runtimeEnv) || !execute(command.check,runtimeEnv))
           throw new Error('Required tool unavailable: '+command.name);
       }
       tools.push(command.name);
