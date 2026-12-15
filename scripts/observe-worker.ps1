@@ -14,7 +14,10 @@ if((git -C $root remote get-url origin) -ne 'https://github.com/parsfilo/oc-work
 if($WorkspaceId -notmatch '^[a-f0-9-]{36}$' -or $ProjectId -notmatch '^[a-f0-9-]{36}$' -or $IssueId -notmatch '^[A-Z][A-Z0-9]+-[1-9][0-9]*$' -or $RunId -notmatch '^[1-9][0-9]{0,15}$'){throw 'Invalid identity'}
 $issue=multica issue get $IssueId --workspace-id $WorkspaceId --output json | ConvertFrom-Json
 if($LASTEXITCODE -ne 0 -or $issue.identifier -ne $IssueId -or $issue.workspace_id -ne $WorkspaceId -or $issue.project_id -ne $ProjectId){throw 'Wrong issue scope'}
-$comments=@(multica issue comment list $IssueId --workspace-id $WorkspaceId --output json | ConvertFrom-Json)
+$rawComments=multica issue comment list $IssueId --workspace-id $WorkspaceId --output json
+if($LASTEXITCODE -ne 0){throw 'Issue comments unavailable'}
+$parsedComments=ConvertFrom-Json -InputObject ($rawComments | Out-String)
+$comments=@($parsedComments | ForEach-Object {$_})
 if($LASTEXITCODE -ne 0){throw 'Unable to read issue timeline'}
 $runUrl='https://github.com/'+$repo+'/actions/runs/'+$RunId
 $link=@($comments | Where-Object {$_.content -like ('Worker dispatch: '+$runUrl+' |*')})
