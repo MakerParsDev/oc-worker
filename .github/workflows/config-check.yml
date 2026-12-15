@@ -1,0 +1,25 @@
+name: Configuration check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install Doppler CLI
+        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4.0.1
+      - name: Validate configuration
+        shell: bash
+        env:
+          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${DOPPLER_TOKEN:-}"
+          project="$(doppler secrets get DOPPLER_PROJECT --project oc-worker --config main --plain)"
+          config="$(doppler secrets get DOPPLER_CONFIG --project oc-worker --config main --plain)"
+          test "$project" = oc-worker
+          test "$config" = main
+          echo "Configuration verified."
