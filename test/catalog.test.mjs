@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {freeCatalog,fetchCatalog,CATALOG_URL} from '../src/catalog.mjs';
+const free={name:'Example',cost:{input:0,output:0,cache_read:0},tool_call:true,reasoning:true,modalities:{input:['text','image']},limit:{context:100000,output:10000}};
+const catalog=(models)=>({opencode:{models},other:{models:{free}}});
+test('only OpenCode, explicitly zero-priced tool-capable candidates',()=>{const rows=freeCatalog(catalog({valid:free,paid:{...free,cost:{input:0,output:1}},unknown:{...free,cost:{input:0}},cache:{...free,cost:{input:0,output:0,cache_write:1}},deprecated:{...free,status:'deprecated'},notool:{...free,tool_call:false}}));assert.deepEqual(rows.map(m=>m.id),['opencode/valid']);assert.equal(rows[0].quota,'unknown');});
+test('beta is explicit and unsupported status is excluded',()=>assert.deepEqual(freeCatalog(catalog({beta:{...free,status:'beta'},retired:{...free,status:'retired'}})).map(m=>m.status),['beta']));
+test('image and context requirements',()=>{const data=catalog({image:free,text:{...free,modalities:{input:['text']}}});assert.equal(freeCatalog(data,{image:true}).length,1);assert.equal(freeCatalog(data,{minContext:100001}).length,0);});
+test('intersection with runtime model IDs is optional and never proves quota',()=>{const data=catalog({a:free,b:free});const rows=freeCatalog(data,{cliIds:['opencode/b']});assert.equal(rows.length,1);assert.equal(rows[0].runtimeListed,true);assert.equal(rows[0].quota,'unknown');});
+test('unrecognized or nonnumeric price fails closed',()=>assert.equal(freeCatalog(catalog({a:{...free,cost:{input:'0',output:0}},b:{...free,cost:{input:0,output:0,extra:0}}})).length,0));
+test('invalid provider, modality and limits fail safely',()=>{assert.throws(()=>freeCatalog({}));assert.equal(freeCatalog(catalog({a:{...free,modalities:{input:'text'}},b:{...free,limit:{context:0,output:100}}})).length,0);});
+test('network error never returns fallback models',async()=>{await assert.rejects(fetchCatalog(async url=>{assert.equal(url,CATALOG_URL);return {ok:false,status:503};}),/503/);});
+test('successful fetch uses fixed URL',async()=>{assert.deepEqual(await fetchCatalog(async (url,opts)=>{assert.equal(url,CATALOG_URL);assert.equal(opts.redirect,'error');return {ok:true,json:async()=>catalog({a:free})};}),catalog({a:free}));});
