@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const workflow=readFileSync(new URL('../.github/workflows/remote-worker.yml',import.meta.url),'utf8');
+const workflow=readFileSync(new URL('../.github/workflows/remote-worker.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 test('remote worker dispatch supports bootstrap, smoke and task',()=>{
  for(const text of ['workflow_dispatch:', '- bootstrap','- smoke','- task','OC_WORKER_HOME','node src/bootstrap.mjs','node src/remote-run.mjs run'])assert.ok(workflow.includes(text),text);
 });

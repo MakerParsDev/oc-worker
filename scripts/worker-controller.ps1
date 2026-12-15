@@ -18,7 +18,10 @@ $root=Split-Path $PSScriptRoot -Parent
 if((git -C $root remote get-url origin) -ne 'https://github.com/parsfilo/oc-worker.git'){throw 'Untrusted controller checkout'}
 $issue=multica issue get $IssueId --workspace-id $WorkspaceId --output json | ConvertFrom-Json
 if($LASTEXITCODE -ne 0 -or $issue.workspace_id -ne $WorkspaceId -or $issue.project_id -ne $ProjectId -or $issue.identifier -ne $IssueId){throw 'Issue scope mismatch'}
-$comments=@(multica issue comment list $IssueId --workspace-id $WorkspaceId --output json | ConvertFrom-Json)
+$rawComments=multica issue comment list $IssueId --workspace-id $WorkspaceId --output json
+if($LASTEXITCODE -ne 0){throw 'Issue comments unavailable'}
+$parsedComments=ConvertFrom-Json -InputObject ($rawComments | Out-String)
+$comments=@($parsedComments | ForEach-Object {$_})
 if($LASTEXITCODE -ne 0){throw 'Comments unavailable'}
 function Get-RunDetails([string]$id){
   $details=gh run view $id -R $repo --json 'databaseId,workflowName,event,headSha,status,conclusion,url,jobs' | ConvertFrom-Json
