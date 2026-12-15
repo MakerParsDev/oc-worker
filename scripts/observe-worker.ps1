@@ -53,6 +53,19 @@ for($i=0;$i -lt $MaxPolls;$i++){
   }
   if($run.status -eq 'completed'){
     Publish 'terminal' ('status=completed conclusion='+$run.conclusion+' | '+$runUrl)
+    $traceDir=Join-Path $env:TEMP ('worker-trace-'+$RunId+'-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $traceDir | Out-Null
+    try {
+      gh run download $RunId -R $repo -n ('worker-result-'+$RunId) -D $traceDir 2>$null | Out-Null
+      if($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $traceDir 'events.jsonl'))){
+        $summaryRaw=node (Join-Path $root 'src/trace-summary.mjs') $traceDir 2>$null
+        if($LASTEXITCODE -eq 0){
+          $summary=$summaryRaw | ConvertFrom-Json
+          $details=(@($summary.timeline) -join '; ')
+          Publish 'agent_trace' ('model='+$summary.model+' outcome='+$summary.status+' steps='+$summary.steps+' toolEvents='+$summary.toolEvents+' textEvents='+$summary.textEvents+' | '+$details+' | '+$runUrl)
+        }
+      }
+    }finally{Remove-Item -LiteralPath $traceDir -Recurse -Force -ErrorAction SilentlyContinue}
     if($run.conclusion -eq 'success'){
       & (Join-Path $root 'scripts/worker-controller.ps1') -Operation complete -WorkspaceId $WorkspaceId -ProjectId $ProjectId -IssueId $IssueId -RunId $RunId
       if(!$?){throw 'Receipt reconciliation failed'}
