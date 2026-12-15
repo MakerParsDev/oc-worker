@@ -42,8 +42,8 @@ export function classifyModelOutput(result, expectedSmoke=false) {
   if(expectedSmoke)return {status:answer.trim()==='330'?'succeeded':'unexpected_answer'};
   return {status:'succeeded'};
 }
-export function selectModel(catalog,available, requested='auto', image=false) {
-  const choices=freeCatalog(catalog,{cliIds:available,image});
+export function selectModel(catalog,available, requested='auto', image=false, excluded=[]) {
+  const choices=freeCatalog(catalog,{cliIds:available,image}).filter(model=>!excluded.includes(model.id));
   if(requested!=='auto'){
     const match=choices.find(m=>m.id===requested);
     if(!match)throw new Error('Requested model is not verified free and available');
@@ -86,22 +86,38 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   const listed=run('opencode',['models'],{env:{...process.env,HOME:home}});
   if(listed.status!==0)throw new Error('Unable to list runtime models');
   const ids=String(listed.stdout).split(/\r?\n/).filter(x=>/^opencode\/[a-z0-9._-]+$/.test(x));
-  const model=selectModel(await catalog(),ids,validated.model);
-  result.model=model;
-  const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'?'plan':'build',
-    '--format','json'];
-  if(validated.mode==='task')cmd.push('--auto');
+  const modelCatalog=await catalog();
+  const sink=sinkFactory(output);
   const prompt=validated.mode==='smoke'?
     'Synthetic arithmetic check. Do not use tools or inspect files. Reply only with the decimal result of 17 * 19 + 7.':
     validated.prompt+'\nDo not create commits, publish, or change git remotes. Keep modifications within this checkout. Run relevant tests.';
-  cmd.push(prompt);
-  const sink=sinkFactory(output);
-  const generated=await runModel('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
-    GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}},line=>sink.onLine(line));
-  const outcome=classifyModelOutput(generated,validated.mode==='smoke');
-  result.modelExecuted=true;
-  result.status=outcome.status;
-  result.modelOutcome=outcome.status;
+  const attempts=[];
+  const maxAttempts=validated.model==='auto'?3:1;
+  for(let n=0;n<maxAttempts;n++){
+    const model=selectModel(modelCatalog,ids,validated.model,false,attempts.map(x=>x.model));
+    const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'?'plan':'build',
+      '--format','json'];
+    if(validated.mode==='task')cmd.push('--auto');
+    cmd.push(prompt);
+    const generated=await runModel('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
+      GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}},line=>sink.onLine(line));
+    const outcome=classifyModelOutput(generated,validated.mode==='smoke');
+    attempts.push({model,status:outcome.status});
+    result.model=model;
+    result.modelExecuted=true;
+    result.status=outcome.status;
+    result.modelOutcome=outcome.status;
+    if(validated.model!=='auto' || !['provider_limit','rate_limit'].includes(outcome.status) || n===maxAttempts-1)
+      break;
+    if(validated.mode==='task'){
+      const status=run('git',['-C',target,'status','--porcelain','--untracked-files=all']);
+      if(status.status!==0)throw new Error('Unable to check working tree after model limit');
+      if(status.stdout.trim())break; // Preserve a partial edit instead of repeating on top of it.
+    }
+    const remaining=freeCatalog(modelCatalog,{cliIds:ids}).filter(m=>!attempts.some(a=>a.model===m.id));
+    if(!remaining.length)break;
+  }
+  result.attempts=attempts;
   if(validated.mode==='task'){
     const current=run('git',['-C',target,'rev-parse','HEAD']);
     if(current.status!==0 || current.stdout.trim()!==validated.sha)throw new Error('Target HEAD changed');
