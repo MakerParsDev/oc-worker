@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {resolve} from 'node:path';
+import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {getProfile,validateProfile} from './profiles.mjs';
 function clean(text) {return String(text??'').replace(/\x1b\[[0-9;]*m/g,'');}
@@ -20,7 +20,7 @@ export function verifySkillOutput(output, skills){
   for(const skill of skills){
     const pattern=new RegExp('(^|[\\s"\\\':])'+skill+'($|[\\s"\\\',:])');
     const present=listed.has(skill) || lines.some(line=>pattern.test(line));
-    if(!present)throw new Error('Required OpenCode skill not discovered: '+skill);
+    if(!present)throw new Error('Required OpenCode skill not discovered: '+skill+'; listed='+[...listed].slice(0,15).join(',')+'; textBytes='+text.length);
   }
   return skills;
 }
@@ -39,7 +39,7 @@ function exec(command,args,options={}){
 export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd=resolve('target')}={}){
   if(typeof home!=='string' || !home)throw new Error('Worker home missing');
   const profile=validateProfile(getProfile(name));
-  const env={...process.env,HOME:home,GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
+  const env={...process.env,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),OPENCODE_CONFIG_DIR:join(home,'.config','opencode'),GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
   const skills=run('opencode',['api','--standalone','skill.list'],{env,cwd,timeout:30000});
   if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
   verifySkillOutput(skills.stdout,profile.skills);

@@ -54,3 +54,12 @@ test('V2 config uses permissions array instead of legacy permission object',()=>
   assert.deepEqual(cfg.permissions,[{action:'external_directory',resource:'*',effect:'deny'}]);
  }finally{rmSync(home,{recursive:true,force:true});}
 });
+
+test('skill source directory is explicit in V2 config',()=>{
+ const home=mkdtempSync(join(tmpdir(),'oc-bootstrap-'));
+ try{
+  prepareProfile('ui',{home,root:resolve('.'),execute:()=>true});
+  const cfg=JSON.parse(readFileSync(join(home,'.config','opencode','opencode.json'),'utf8'));
+  assert.deepEqual(cfg.skills,[join(home,'.config','opencode','skills')]);
+ }finally{rmSync(home,{recursive:true,force:true});}
+});

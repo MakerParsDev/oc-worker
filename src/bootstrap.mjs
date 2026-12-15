@@ -73,7 +73,7 @@ export function prepareProfile(name, {home, root, execute=run, env=process.env}=
   }
   const mcp={};
   for(const id of profile.mcp) mcp[id]=mcpSpecs[id].config;
-  const config={...Object.keys(mcp).length?{mcp:{servers:mcp}}:{},permissions:[{action:'external_directory',resource:'*',effect:'deny'}]};
+  const config={...Object.keys(mcp).length?{mcp:{servers:mcp}}:{},skills:[join(isolated,'.config','opencode','skills')],permissions:[{action:'external_directory',resource:'*',effect:'deny'}]};
   const location=join(isolated,'.config','opencode','opencode.json');
   writeFileSync(location,JSON.stringify(config,null,2)+'\n',{mode:0o600});
   return {name,agent:profile.agent,mode:profile.mode,home:isolated,tools,skills,
