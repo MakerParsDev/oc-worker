@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execute, validateRequest } from '../src/worker.mjs';
+const valid = {version:1,id:'test-01',task:'smoke'};
+test('accepts versioned bounded request',()=>assert.deepEqual(validateRequest(valid),valid));
+test('returns result with correlation id',()=>{const out=execute(valid); assert.equal(out.id,'test-01');assert.equal(out.status,'succeeded');});
+test('rejects unknown versions',()=>assert.throws(()=>validateRequest({...valid,version:2})));
+test('rejects arbitrary commands',()=>assert.throws(()=>validateRequest({...valid,task:'echo injected'})));
+test('rejects traversal and multiline ids',()=>{for(const id of ['../x','x\ny',''])assert.throws(()=>validateRequest({...valid,id}));});
+test('rejects unexpected credentials and routing fields',()=>{for(const key of ['token','command','repository'])assert.throws(()=>validateRequest({...valid,[key]:'example'}));});
+test('rejects malformed requests',()=>{for(const item of [null,[],0,'text'])assert.throws(()=>validateRequest(item));});
