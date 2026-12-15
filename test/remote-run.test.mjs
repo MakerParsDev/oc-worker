@@ -4,6 +4,7 @@ import {validateTask,selectModel,classifyModelOutput} from '../src/remote-run.mj
 const model={name:'Example',cost:{input:0,output:0},tool_call:true,modalities:{input:['text','image']},limit:{context:200000,output:1000}};
 test('bootstrap accepts authorized target',()=>assert.equal(validateTask({mode:'bootstrap',profile:'developer'}).profile,'developer'));
 test('task requires exact revision and editing profile',()=>{assert.throws(()=>validateTask({mode:'task',profile:'developer',prompt:'Edit'}));assert.throws(()=>validateTask({mode:'task',profile:'review',sha:'a'.repeat(40),prompt:'Edit'}));});
+test('task rejects non-hex target SHA',()=>assert.throws(()=>validateTask({mode:'task',profile:'developer',sha:'g'.repeat(40),prompt:'Edit'}),/full SHA/));
 test('rejects unexpected owners and model strings',()=>{assert.throws(()=>validateTask({repository:'untrusted/repo'}));assert.throws(()=>validateTask({model:'openai/paid'}));});
 test('rejects common accidental secret exposure',()=>{assert.throws(()=>validateTask({mode:'task',profile:'developer',sha:'a'.repeat(40),prompt:'github_pat_123456789012345'}));});
 test('smoke forbids custom prompt',()=>assert.throws(()=>validateTask({mode:'smoke',prompt:'anything'})));
