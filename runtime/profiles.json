@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "openCodeVersion": "2.5.1",
+  "profiles": {
+    "developer": {
+      "agent": "build",
+      "mode": "edit",
+      "skills": [
+        "repo-assurance"
+      ],
+      "tools": [
+        "git",
+        "node"
+      ],
+      "mcp": []
+    },
+    "review": {
+      "agent": "plan",
+      "mode": "read",
+      "skills": [
+        "pr-code-review",
+        "repository-audit"
+      ],
+      "tools": [
+        "git"
+      ],
+      "mcp": []
+    },
+    "qa": {
+      "agent": "plan",
+      "mode": "read",
+      "skills": [
+        "product-acceptance"
+      ],
+      "tools": [
+        "git",
+        "node",
+        "playwright"
+      ],
+      "mcp": []
+    },
+    "ui": {
+      "agent": "build",
+      "mode": "edit",
+      "skills": [
+        "product-acceptance",
+        "web-design-guidelines"
+      ],
+      "tools": [
+        "git",
+        "node",
+        "playwright"
+      ],
+      "mcp": [
+        "chrome-devtools"
+      ]
+    },
+    "ci": {
+      "agent": "build",
+      "mode": "edit",
+      "skills": [
+        "pr-queue-ci-efficiency",
+        "universal-pr-lifecycle"
+      ],
+      "tools": [
+        "git",
+        "actionlint",
+        "zizmor"
+      ],
+      "mcp": []
+    },
+    "dependencies": {
+      "agent": "build",
+      "mode": "edit",
+      "skills": [
+        "repository-audit"
+      ],
+      "tools": [
+        "git",
+        "osv-scanner"
+      ],
+      "mcp": []
+    }
+  }
+}

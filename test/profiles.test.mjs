@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {getProfile,validateProfile,listProfiles} from '../src/profiles.mjs';
+test('all profiles have a pinned runtime and valid role',()=>{assert.equal(listProfiles().length,6);for(const p of listProfiles())assert.equal(p.runtime.openCodeVersion,'2.5.1');});
+test('review and QA are read-only',()=>{for(const name of ['review','qa']){const p=getProfile(name);assert.equal(p.agent,'plan');assert.equal(p.mode,'read');}});
+test('UI profile specifies browser tooling',()=>{const p=getProfile('ui');assert.ok(p.tools.includes('playwright'));assert.ok(p.mcp.includes('chrome-devtools'));});
+test('unknown profiles are rejected',()=>{for(const name of ['__proto__','constructor','../ui','unknown'])assert.throws(()=>getProfile(name));});
+test('profile data is isolated per request',()=>{const p=getProfile('developer');p.tools.push('other');assert.ok(!getProfile('developer').tools.includes('other'));});
+test('permission-mode mismatch is rejected',()=>assert.throws(()=>validateProfile({...getProfile('review'),mode:'edit'})));
+test('runtime must not be floating',()=>assert.throws(()=>validateProfile({...getProfile('review'),runtime:{openCodeVersion:'latest'}})));
+test('arbitrary commands are rejected as tool IDs',()=>assert.throws(()=>validateProfile({...getProfile('ui'),tools:['curl; bash']})));
