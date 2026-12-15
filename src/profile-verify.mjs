@@ -40,14 +40,14 @@ export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd
   if(typeof home!=='string' || !home)throw new Error('Worker home missing');
   const profile=validateProfile(getProfile(name));
   const env={...process.env,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),OPENCODE_CONFIG_DIR:join(home,'.config','opencode'),GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
-  const skills=run('opencode',['api','--standalone','skill.list'],{env,cwd,timeout:30000});
-  if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
-  verifySkillOutput(skills.stdout,profile.skills);
   if(profile.mcp.length){
     const servers=run('opencode',['mcp','list'],{env,cwd,timeout:50000});
     if(servers.status!==0 || servers.error)throw new Error('OpenCode MCP list command failed');
     verifyMcpOutput(servers.stdout,profile.mcp);
   }
+  const skills=run('opencode',['api','--standalone','skill.list','--param','location[directory]='+cwd],{env,cwd,timeout:30000});
+  if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
+  verifySkillOutput(skills.stdout,profile.skills);
   return {version:1,profile:name,discoveredSkills:profile.skills,
     connectedMcp:profile.mcp,runtimeRegistrationVerified:true,modelExecuted:false};
 }

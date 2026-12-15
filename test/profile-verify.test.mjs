@@ -26,3 +26,12 @@ test('ui profile requires both skills and MCP connected state',()=>{
 test('unavailable runtime skill command fails closed',()=>{
  assert.throws(()=>verifyProfile('developer',{home:'fake',run:()=>({status:1,stdout:''})}),/command failed/);
 });
+
+test('skill API requests the exact target directory',()=>{
+ const argsSeen=[];
+ verifyProfile('developer',{home:'fake',cwd:'/tmp/project',run:(_cmd,args)=>{
+  argsSeen.push(args);
+  return {status:0,stdout:'{"data":[{"id":"repo-assurance"}]}'};
+ }});
+ assert.ok(argsSeen[0].includes('location[directory]=/tmp/project'));
+});
