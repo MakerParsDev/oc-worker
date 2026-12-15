@@ -58,13 +58,30 @@ export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd
     try {verifySkillOutput(skills.stdout,profile.skills);discoveredSkills=[...profile.skills];}
     catch {warnings.push('skill_registry_unverified');}
   }else warnings.push('skill_api_unavailable');
+  const inspect=run('opencode',['api','--standalone','config.get','--param',
+    'location[directory]='+cwd],{env,cwd,timeout:30000});
+  const configEvidence={loaded:false,locationMatches:false,hasMcpConfig:false,
+    skillsConfigured:false,instructionsConfigured:false};
+  if(inspect.status===0 && !inspect.error){
+    try{
+      const parsed=JSON.parse(inspect.stdout);
+      const data=parsed.data??{};
+      configEvidence.loaded=true;
+      configEvidence.locationMatches=typeof parsed.location?.directory==='string' &&
+        resolve(parsed.location.directory)===resolve(cwd);
+      configEvidence.hasMcpConfig=profile.mcp.every(id=>Object.hasOwn(data.mcp?.servers??{},id));
+      configEvidence.skillsConfigured=Array.isArray(data.skills) && data.skills.length>0;
+      configEvidence.instructionsConfigured=Array.isArray(data.instructions) &&
+        data.instructions.length>=profile.skills.length;
+    }catch{warnings.push('config_probe_invalid');}
+  }else warnings.push('config_api_unavailable');
   const runtimeRegistrationVerified=discoveredSkills.length===profile.skills.length &&
     connectedMcp.length===profile.mcp.length;
   return {version:1,profile:name,discoveredSkills,connectedMcp,
     installedSkillIds:profile.skills,
     expectedMcp:profile.mcp,runtimeRegistrationVerified,
     registrationStatus:runtimeRegistrationVerified?'verified':'partial',
-    warnings,modelExecuted:false};
+    configEvidence,warnings,modelExecuted:false};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   try{

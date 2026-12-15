@@ -12,7 +12,8 @@ test('MCP server requires connected result on same line',()=>{
 test('all profile skills must be genuinely discovered',()=>{
  const result=verifyProfile('review',{home:'fake-home',run:(_c,args)=>{
   if(args[0]==='api' && args.includes('skill.list'))return {status:0,stdout:'{"data":[{"id":"pr-code-review"},{"id":"repository-audit"}]}'};
-  throw new Error('Unexpected MCP call');
+  if(args.includes('config.get'))return {status:0,stdout:'{"data":{}}'};
+  throw new Error('Unexpected CLI call');
  }});
  assert.equal(result.runtimeRegistrationVerified,true);
  assert.equal(result.modelExecuted,false);
@@ -27,7 +28,7 @@ test('unavailable runtime skill API returns an explicit incomplete status',()=>{
  const result=verifyProfile('developer',{home:'fake',run:()=>({status:1,stdout:''})});
  assert.equal(result.runtimeRegistrationVerified,false);
  assert.equal(result.registrationStatus,'partial');
- assert.deepEqual(result.warnings,['skill_api_unavailable']);
+ assert.ok(result.warnings.includes('skill_api_unavailable'));
 });
 
 test('skill API requests the exact target directory',()=>{
@@ -53,4 +54,17 @@ test('MCP connection errors remain explicit while bootstrap stays observable',()
  assert.equal(x.registrationStatus,'partial');
  assert.deepEqual(x.connectedMcp,[]);
  assert.ok(x.warnings.includes('mcp_disconnected'));
+});
+
+test('effective configuration is summarized without printing provider secrets',()=>{
+ const result=verifyProfile('ui',{home:'x',cwd:'/tmp/target',run:(_cmd,args)=>{
+  if(args.includes('config.get'))return {status:0,stdout:JSON.stringify({location:{directory:'/tmp/target'},data:{
+   mcp:{servers:{'chrome-devtools':{type:'local',api_key:'SECRET'}}},
+   skills:['/tmp/target/.opencode/skills'],instructions:['a','b'],token:'SECRET'}})};
+  if(args[0]==='mcp')return {status:0,stdout:'chrome-devtools connected'};
+  return {status:0,stdout:JSON.stringify({data:[{id:'product-acceptance'},{id:'web-design-guidelines'}]})};
+ }});
+ assert.equal(result.configEvidence.hasMcpConfig,true);
+ assert.equal(result.configEvidence.instructionsConfigured,true);
+ assert.doesNotMatch(JSON.stringify(result),/SECRET/);
 });
