@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const workflow=readFileSync(new URL('../.github/workflows/remote-worker.yml',import.meta.url),'utf8');
+test('remote worker dispatch supports bootstrap, smoke and task',()=>{
+ for(const text of ['workflow_dispatch:', '- bootstrap','- smoke','- task','OC_WORKER_HOME','node src/bootstrap.mjs','node src/remote-run.mjs run'])assert.ok(workflow.includes(text),text);
+});
+test('worker uses least-privilege checkout and no secrets',()=>{
+ assert.match(workflow,/permissions:\n  contents: read/);
+ assert.ok((workflow.match(/persist-credentials: false/g)??[]).length>=2);
+ assert.doesNotMatch(workflow,/secrets\.|DOPPLER_TOKEN|MULTICA_TOKEN|contents: write|pull-requests: write/);
+});
+test('result is preserved and action versions are pinned',()=>{
+ assert.match(workflow,/if: always\(\)/);
+ assert.match(workflow,/upload-artifact@[a-f0-9]{40}/);
+ assert.match(workflow,/checkout@[a-f0-9]{40}/);
+});

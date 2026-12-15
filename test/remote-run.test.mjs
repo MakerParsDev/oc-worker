@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateTask,selectModel,classifyModelOutput} from '../src/remote-run.mjs';
+const model={name:'Example',cost:{input:0,output:0},tool_call:true,modalities:{input:['text','image']},limit:{context:200000,output:1000}};
+test('bootstrap accepts authorized target',()=>assert.equal(validateTask({mode:'bootstrap',profile:'developer'}).profile,'developer'));
+test('task requires exact revision and editing profile',()=>{assert.throws(()=>validateTask({mode:'task',profile:'developer',prompt:'Edit'}));assert.throws(()=>validateTask({mode:'task',profile:'review',sha:'a'.repeat(40),prompt:'Edit'}));});
+test('rejects unexpected owners and model strings',()=>{assert.throws(()=>validateTask({repository:'untrusted/repo'}));assert.throws(()=>validateTask({model:'openai/paid'}));});
+test('rejects common accidental secret exposure',()=>{assert.throws(()=>validateTask({mode:'task',profile:'developer',sha:'a'.repeat(40),prompt:'github_pat_123456789012345'}));});
+test('smoke forbids custom prompt',()=>assert.throws(()=>validateTask({mode:'smoke',prompt:'anything'})));
+test('model selection uses only runtime-listed free catalog candidates',()=>{const c={opencode:{models:{free:model,paid:{...model,cost:{input:1,output:0}}}}};assert.equal(selectModel(c,['opencode/free'],'auto'),'opencode/free');assert.throws(()=>selectModel(c,['opencode/paid']));});
+test('explicit model must match verified free candidate',()=>{const c={opencode:{models:{free:model}}};assert.throws(()=>selectModel(c,['opencode/free'],'opencode/missing'));});
+test('model failures not classified as success',()=>{for(const err of [{status:1,stderr:'error'}, {status:0,stdout:'{"type":"error","error":"Oops"}'}, {status:1,stderr:'provider.free-limit'}])assert.notEqual(classifyModelOutput(err).status,'succeeded');});
+test('smoke verifies answer',()=>{const item=x=>JSON.stringify({type:'text',part:{text:x}});assert.equal(classifyModelOutput({status:0,stdout:item('330')},true).status,'succeeded');assert.equal(classifyModelOutput({status:0,stdout:item('333')},true).status,'unexpected_answer');});

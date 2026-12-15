@@ -1,0 +1,113 @@
+name: Remote worker
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'bootstrap, smoke, or task'
+        type: choice
+        options:
+          - bootstrap
+          - smoke
+          - task
+        required: true
+        default: bootstrap
+      profile:
+        description: Worker profile
+        type: choice
+        options:
+          - developer
+          - review
+          - qa
+          - ui
+          - ci
+          - dependencies
+        required: true
+        default: developer
+      target_repository:
+        description: Public target repository
+        type: string
+        required: true
+        default: parsfilo/oc-worker
+      target_sha:
+        description: Exact target commit (required for task)
+        type: string
+        required: false
+      model:
+        description: Free OpenCode model or auto
+        type: string
+        required: false
+        default: auto
+      prompt:
+        description: Public task instructions (never include secrets)
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Validate public task envelope
+        env:
+          OC_MODE: ${{ inputs.mode }}
+          OC_PROFILE: ${{ inputs.profile }}
+          OC_TARGET_REPO: ${{ inputs.target_repository }}
+          OC_TARGET_SHA: ${{ inputs.target_sha }}
+          OC_MODEL: ${{ inputs.model }}
+          OC_PROMPT: ${{ inputs.prompt }}
+        run: node src/remote-run.mjs validate
+      - name: Checkout target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ inputs.target_repository }}
+          ref: ${{ inputs.target_sha }}
+          path: target
+          persist-credentials: false
+      - name: Unit tests
+        run: npm test
+      - name: Install pinned OpenCode
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./runtime/profiles.json').openCodeVersion")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --global "@opencode/cli@$version"
+          opencode --version
+      - name: Prepare isolated profile
+        env:
+          OC_PROFILE: ${{ inputs.profile }}
+          OC_WORKER_HOME: ${{ runner.temp }}/oc-worker-home
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$OC_WORKER_HOME"
+          node src/bootstrap.mjs "$OC_PROFILE"
+      - name: Execute public pilot
+        env:
+          OC_MODE: ${{ inputs.mode }}
+          OC_PROFILE: ${{ inputs.profile }}
+          OC_TARGET_REPO: ${{ inputs.target_repository }}
+          OC_TARGET_SHA: ${{ inputs.target_sha }}
+          OC_MODEL: ${{ inputs.model }}
+          OC_PROMPT: ${{ inputs.prompt }}
+          OC_WORKER_HOME: ${{ runner.temp }}/oc-worker-home
+        run: node src/remote-run.mjs run
+      - name: Preserve result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: worker-result-${{ github.run_id }}
+          path: |
+            output/result.json
+            output/patch.diff
+          if-no-files-found: warn
+          retention-days: 1

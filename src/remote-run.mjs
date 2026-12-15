@@ -1,0 +1,127 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { getProfile,validateProfile } from './profiles.mjs';
+import { fetchCatalog,freeCatalog } from './catalog.mjs';
+
+const allowedOwners = new Set(['oaslananka','parsfilo']);
+export function validateTask(raw) {
+  const mode=raw.mode??'bootstrap';
+  if(!['bootstrap','smoke','task'].includes(mode)) throw new TypeError('Invalid run mode');
+  const profile=validateProfile(getProfile(raw.profile??'developer'));
+  const repository=raw.repository??'parsfilo/oc-worker';
+  const match=/^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9][A-Za-z0-9_.-]*)$/.exec(repository);
+  if(!match || !allowedOwners.has(match[1])) throw new TypeError('Target owner is not authorized');
+  if(raw.sha && !/^[a-f0-9]{40}$/.test(raw.sha)) throw new TypeError('Target ref must be a full SHA');
+  const prompt=raw.prompt??'';
+  if(typeof prompt!=='string' || prompt.length>1800 || /gh[pousr]_|github_pat_|mul_[a-zA-Z0-9]{12}|-----BEGIN|doppler_[A-Za-z0-9]+/i.test(prompt))
+    throw new TypeError('Invalid public task description');
+  if(mode==='task' && (!raw.sha || !prompt.trim() || profile.mode!=='edit'))
+    throw new TypeError('Editing requires a public task, exact SHA and editing profile');
+  if(mode==='smoke' && prompt) throw new TypeError('Smoke prompt is fixed');
+  const model=raw.model??'auto';
+  if(model!=='auto' && !/^opencode\/[a-z0-9][a-z0-9._-]*$/.test(model)) throw new TypeError('Invalid model ID');
+  return {mode,profile:profile.name,repository,sha:raw.sha??'',prompt,model};
+}
+export function classifyModelOutput(result, expectedSmoke=false) {
+  const all=String(result.stdout??'')+'\n'+String(result.stderr??'');
+  let answer='', errors=[];
+  for(const line of String(result.stdout??'').split(/\r?\n/)){
+    try {
+      const item=JSON.parse(line);
+      if(item.type==='text' && typeof item.part?.text==='string') answer+=item.part.text;
+      if(item.type==='error') errors.push(JSON.stringify(item.error??item));
+    }catch{}
+  }
+  if(/FreeUsageLimitError|provider\.free-limit|free usage limit/i.test(all))return {status:'provider_limit'};
+  if(/rate.limit|rate limit|too many requests|\b429\b/i.test(all))return {status:'rate_limit'};
+  if(result.status!==0 || errors.length)return {status:'model_error'};
+  if(expectedSmoke)return {status:answer.trim()==='330'?'succeeded':'unexpected_answer'};
+  return {status:'succeeded'};
+}
+export function selectModel(catalog,available, requested='auto', image=false) {
+  const choices=freeCatalog(catalog,{cliIds:available,image});
+  if(requested!=='auto'){
+    const match=choices.find(m=>m.id===requested);
+    if(!match)throw new Error('Requested model is not verified free and available');
+    return match.id;
+  }
+  // Deterministic preference based on declared capability, not speculative quota.
+  const preference=['opencode/deepseek-v4.1-flash-free','opencode/hy4-flash-free',
+    'opencode/muse-ember-1.1-free','opencode/flint-v1.1-free','opencode/big-pickle'];
+  const sorted=[...choices].sort((a,b)=>{
+    const x=preference.indexOf(a.id),y=preference.indexOf(b.id);
+    return (x<0?100:x)-(y<0?100:y) || a.id.localeCompare(b.id);
+  });
+  if(!sorted.length)throw new Error('No compatible free model');
+  return sorted[0].id;
+}
+function exec(command,args,options={}) {
+  return spawnSync(command,args,{encoding:'utf8',timeout:240000,maxBuffer:8*1024*1024,windowsHide:true,...options});
+}
+export async function runTask(task,{root=resolve('.'),target=resolve('target'),home=process.env.OC_WORKER_HOME,run=exec,
+  catalog=fetchCatalog}={}) {
+  const validated=validateTask(task);
+  if(!home)throw new TypeError('Missing private worker home');
+  const output=join(root,'output');
+  mkdirSync(output,{recursive:true});
+  const version=JSON.parse(readFileSync(join(root,'runtime','profiles.json'),'utf8')).openCodeVersion;
+  const versionResult=run('opencode',['--version'],{env:{...process.env,HOME:home}});
+  if(versionResult.status!==0 || !new RegExp('(?:^|\\s)v?'+version.replace(/\./g,'\\.')+'(?:$|\\s)').test(String(versionResult.stdout).trim()))
+    throw new Error('Pinned OpenCode version mismatch');
+  const result={version:1,mode:validated.mode,profile:validated.profile,
+    repository:validated.repository,sha:validated.sha||null,model:null,
+    status:'bootstrap_verified',modelExecuted:false,patchAvailable:false};
+  if(validated.mode==='bootstrap')return result;
+  const listed=run('opencode',['models'],{env:{...process.env,HOME:home}});
+  if(listed.status!==0)throw new Error('Unable to list runtime models');
+  const ids=String(listed.stdout).split(/\r?\n/).filter(x=>/^opencode\/[a-z0-9._-]+$/.test(x));
+  const model=selectModel(await catalog(),ids,validated.model);
+  result.model=model;
+  const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'?'plan':'build',
+    '--format','json'];
+  const prompt=validated.mode==='smoke'?
+    'Synthetic arithmetic check. Do not use tools or inspect files. Reply only with the decimal result of 17 * 19 + 7.':
+    validated.prompt+'\nDo not create commits, publish, or change git remotes. Keep modifications within this checkout. Run relevant tests.';
+  cmd.push(prompt);
+  const generated=run('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
+    GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}});
+  const outcome=classifyModelOutput(generated,validated.mode==='smoke');
+  result.modelExecuted=true;
+  result.status=outcome.status;
+  if(validated.mode==='task' && result.status==='succeeded'){
+    const current=run('git',['-C',target,'rev-parse','HEAD']);
+    if(current.status!==0 || current.stdout.trim()!==validated.sha)throw new Error('Target HEAD changed');
+    const staged=run('git',['-C',target,'add','-N','--','.']);
+    if(staged.status!==0)throw new Error('Unable to prepare diff');
+    const diff=run('git',['-C',target,'diff','--binary','HEAD','--'],{maxBuffer:4*1024*1024});
+    if(diff.status!==0)throw new Error('Unable to capture diff');
+    if(diff.stdout.length>2*1024*1024)throw new Error('Patch too large');
+    if(diff.stdout.trim()){
+      writeFileSync(join(output,'patch.diff'),diff.stdout,{mode:0o600});
+      result.patchAvailable=true;
+    }else result.status='no_changes';
+  }
+  return result;
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  const args=process.argv.slice(2);
+  try{
+    if(args[0]==='validate'){
+      const task=validateTask({mode:process.env.OC_MODE,profile:process.env.OC_PROFILE,
+        repository:process.env.OC_TARGET_REPO,sha:process.env.OC_TARGET_SHA,
+        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL});
+      console.log(JSON.stringify({valid:true,mode:task.mode,profile:task.profile}));
+    }else if(args[0]==='run'){
+      const output=resolve('output');
+      mkdirSync(output,{recursive:true});
+      const result=await runTask({mode:process.env.OC_MODE,profile:process.env.OC_PROFILE,
+        repository:process.env.OC_TARGET_REPO,sha:process.env.OC_TARGET_SHA,
+        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL});
+      writeFileSync(join(output,'result.json'),JSON.stringify(result,null,2)+'\n');
+      console.log(JSON.stringify({status:result.status,model:result.model,patchAvailable:result.patchAvailable}));
+      if(!['bootstrap_verified','succeeded','no_changes'].includes(result.status))process.exitCode=2;
+    }else throw new TypeError('Usage: node src/remote-run.mjs validate|run');
+  }catch(error){console.error('Worker failed: '+error.message);process.exitCode=1;}
+}

@@ -1,0 +1,84 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { getProfile, validateProfile } from './profiles.mjs';
+
+export const toolSpecs = Object.freeze({
+  git:{check:['git','--version']},
+  node:{check:['node','--version']},
+  playwright:{install:['npm','install','--global','@playwright/cli@0.1.26'],check:['playwright-cli','--version']},
+  actionlint:{install:['go','install','github.com/rhysd/actionlint/cmd/actionlint@v1.7.12'],check:['actionlint','--version']},
+  zizmor:{install:['cargo','install','--locked','zizmor','--version','1.33.1'],check:['zizmor','--version']},
+  'osv-scanner':{install:['go','install','github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1'],check:['osv-scanner','--version']}
+});
+export const mcpSpecs=Object.freeze({
+  'chrome-devtools':{install:['npm','install','--global','chrome-devtools-mcp@1.16.0'],
+    config:{type:'local',command:['chrome-devtools-mcp','--headless'],enabled:true}}
+});
+export function buildPlan(name) {
+  const profile=validateProfile(getProfile(name));
+  const commands=[];
+  for(const tool of profile.tools) {
+    const spec=toolSpecs[tool];
+    if(!spec) throw new TypeError('Unknown tool '+tool);
+    commands.push({kind:'tool',name:tool,install:spec.install??null,check:spec.check});
+  }
+  for(const server of profile.mcp) {
+    const spec=mcpSpecs[server];
+    if(!spec) throw new TypeError('Unknown MCP '+server);
+    commands.push({kind:'mcp',name:server,install:spec.install});
+  }
+  return {name,profile,commands};
+}
+function run(argv, env) {
+  const result=spawnSync(argv[0],argv.slice(1),{encoding:'utf8',env,timeout:240000,
+    windowsHide:true,maxBuffer:2*1024*1024});
+  return !result.error && result.status===0;
+}
+export function prepareProfile(name, {home, root, execute=run, env=process.env}={}) {
+  if(typeof home!=='string' || !home || typeof root!=='string' || !root)
+    throw new TypeError('Missing isolated home or source root');
+  const {profile,commands}=buildPlan(name);
+  const isolated=resolve(home);
+  mkdirSync(join(isolated,'.config','opencode','skills'),{recursive:true,mode:0o700});
+  const runtimeEnv={...env,HOME:isolated,PATH:[
+    join(isolated,'go','bin'),join(isolated,'.cargo','bin'),env.PATH??''].join(process.platform==='win32'?';':':')};
+  const tools=[];
+  for(const command of commands) {
+    if(command.kind==='tool') {
+      if(!execute(command.check,runtimeEnv)) {
+        if(!command.install || !execute(command.install,runtimeEnv) || !execute(command.check,runtimeEnv))
+          throw new Error('Required tool unavailable: '+command.name);
+      }
+      tools.push(command.name);
+    } else {
+      if(!execute(command.install,runtimeEnv)) throw new Error('MCP package install failed: '+command.name);
+    }
+  }
+  const skills=[];
+  for(const id of profile.skills) {
+    const source=join(resolve(root),'runtime','skills',id,'SKILL.md');
+    if(!existsSync(source) || !readFileSync(source,'utf8').includes('description:'))
+      throw new Error('Missing source skill: '+id);
+    const dest=join(isolated,'.config','opencode','skills',id);
+    mkdirSync(dest,{recursive:true,mode:0o700});
+    copyFileSync(source,join(dest,'SKILL.md'));
+    skills.push(id);
+  }
+  const mcp={};
+  for(const id of profile.mcp) mcp[id]=mcpSpecs[id].config;
+  const config={...Object.keys(mcp).length?{mcp}:{},permission:{external_directory:'deny'}};
+  const location=join(isolated,'.config','opencode','opencode.json');
+  writeFileSync(location,JSON.stringify(config,null,2)+'\n',{mode:0o600});
+  return {name,agent:profile.agent,mode:profile.mode,home:isolated,tools,skills,
+    mcpConfigured:Object.keys(mcp),profileReady:true,modelExecuted:false};
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const [name,...rest]=process.argv.slice(2);
+    if(rest.length || !name) throw new TypeError('Usage: node src/bootstrap.mjs PROFILE');
+    const result=prepareProfile(name,{home:process.env.OC_WORKER_HOME,root:resolve('.')});
+    console.log(JSON.stringify(result));
+  }catch(error){console.error(error.message);process.exitCode=1;}
+}
