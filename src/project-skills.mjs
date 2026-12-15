@@ -1,9 +1,10 @@
-import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,appendFileSync} from 'node:fs';
+import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,appendFileSync,writeFileSync} from 'node:fs';
 import {join,resolve,relative} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {getProfile,validateProfile} from './profiles.mjs';
-export function stageProjectSkills(profileName,{target=resolve('target'),root=resolve('.')}={}){
+export function stageProjectSkills(profileName,{target=resolve('target'),root=resolve('.'),home=process.env.OC_WORKER_HOME??process.env.HOME}={}){
+ if(typeof home!=='string' || !home)throw new Error('Isolated worker HOME required');
  const p=validateProfile(getProfile(profileName));
  const checkout=resolve(target);
  const gitDir=join(checkout,'.git');
@@ -14,7 +15,8 @@ export function stageProjectSkills(profileName,{target=resolve('target'),root=re
    if(existsSync(path)&&!lstatSync(path).isDirectory())throw new Error('Project skill path is not a directory');
  }
  const base=join(checkout,'.opencode','skills','worker');
- if(existsSync(base))throw new Error('Reserved worker skill directory already exists');
+ const projectConfig=join(checkout,'.opencode','opencode.json');
+ if(existsSync(base)||existsSync(projectConfig))throw new Error('Reserved worker configuration already exists');
  for(const id of p.skills){
    const from=join(resolve(root),'runtime','skills',id,'SKILL.md');
    if(!existsSync(from) || !readFileSync(from,'utf8').includes('description:'))
@@ -23,12 +25,14 @@ export function stageProjectSkills(profileName,{target=resolve('target'),root=re
  // Ephemeral checkout only. Do not add these operational skills to the target PR.
  const exclude=join(gitDir,'info','exclude');
  mkdirSync(join(gitDir,'info'),{recursive:true});
- const entry='/.opencode/skills/worker/';
+ const entries=['/.opencode/skills/worker/','/.opencode/opencode.json'];
  const prev=existsSync(exclude)?readFileSync(exclude,'utf8'):'';
- if(!prev.split(/\r?\n/).includes(entry)){
-   appendFileSync(exclude,(prev&&!prev.endsWith('\n')?'\n':'')+entry+'\n');
- }
+ const append=entries.filter(line=>!prev.split(/\r?\n/).includes(line));
+ if(append.length)appendFileSync(exclude,(prev&&!prev.endsWith('\n')?'\n':'')+append.join('\n')+'\n');
  mkdirSync(base,{recursive:true});
+ const globalConfig=JSON.parse(readFileSync(join(resolve(home),'.config','opencode','opencode.json'),'utf8'));
+ const config={...globalConfig,skills:[base]};
+ writeFileSync(projectConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600});
  for(const id of p.skills){
    const to=join(base,id);
    mkdirSync(to,{recursive:true});
