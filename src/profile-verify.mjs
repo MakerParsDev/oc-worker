@@ -39,17 +39,32 @@ function exec(command,args,options={}){
 export function verifyProfile(name,{home=process.env.OC_WORKER_HOME,run=exec,cwd=resolve('target')}={}){
   if(typeof home!=='string' || !home)throw new Error('Worker home missing');
   const profile=validateProfile(getProfile(name));
-  const env={...process.env,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),OPENCODE_CONFIG_DIR:join(home,'.config','opencode'),GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
+  const env={...process.env,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),
+    OPENCODE_CONFIG_DIR:join(home,'.config','opencode'),
+    GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''};
+  const warnings=[];
+  let connectedMcp=[];
   if(profile.mcp.length){
     const servers=run('opencode',['mcp','list'],{env,cwd,timeout:50000});
-    if(servers.status!==0 || servers.error)throw new Error('OpenCode MCP list command failed');
-    verifyMcpOutput(servers.stdout,profile.mcp);
+    if(servers.status===0 && !servers.error){
+      try {verifyMcpOutput(servers.stdout,profile.mcp);connectedMcp=[...profile.mcp];}
+      catch {warnings.push('mcp_disconnected');}
+    }else warnings.push('mcp_probe_unavailable');
   }
-  const skills=run('opencode',['api','--standalone','skill.list','--param','location[directory]='+cwd],{env,cwd,timeout:30000});
-  if(skills.status!==0 || skills.error)throw new Error('OpenCode skills command failed');
-  verifySkillOutput(skills.stdout,profile.skills);
-  return {version:1,profile:name,discoveredSkills:profile.skills,
-    connectedMcp:profile.mcp,runtimeRegistrationVerified:true,modelExecuted:false};
+  const skills=run('opencode',['api','--standalone','skill.list','--param',
+    'location[directory]='+cwd],{env,cwd,timeout:30000});
+  let discoveredSkills=[];
+  if(skills.status===0 && !skills.error){
+    try {verifySkillOutput(skills.stdout,profile.skills);discoveredSkills=[...profile.skills];}
+    catch {warnings.push('skill_registry_unverified');}
+  }else warnings.push('skill_api_unavailable');
+  const runtimeRegistrationVerified=discoveredSkills.length===profile.skills.length &&
+    connectedMcp.length===profile.mcp.length;
+  return {version:1,profile:name,discoveredSkills,connectedMcp,
+    installedSkillIds:profile.skills,
+    expectedMcp:profile.mcp,runtimeRegistrationVerified,
+    registrationStatus:runtimeRegistrationVerified?'verified':'partial',
+    warnings,modelExecuted:false};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   try{

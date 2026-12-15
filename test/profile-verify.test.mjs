@@ -23,8 +23,11 @@ test('ui profile requires both skills and MCP connected state',()=>{
  {status:0,stdout:'✓ chrome-devtools connected'};
  assert.deepEqual(verifyProfile('ui',{home:'fake-home',run}).connectedMcp,['chrome-devtools']);
 });
-test('unavailable runtime skill command fails closed',()=>{
- assert.throws(()=>verifyProfile('developer',{home:'fake',run:()=>({status:1,stdout:''})}),/command failed/);
+test('unavailable runtime skill API returns an explicit incomplete status',()=>{
+ const result=verifyProfile('developer',{home:'fake',run:()=>({status:1,stdout:''})});
+ assert.equal(result.runtimeRegistrationVerified,false);
+ assert.equal(result.registrationStatus,'partial');
+ assert.deepEqual(result.warnings,['skill_api_unavailable']);
 });
 
 test('skill API requests the exact target directory',()=>{
@@ -34,4 +37,20 @@ test('skill API requests the exact target directory',()=>{
   return {status:0,stdout:'{"data":[{"id":"repo-assurance"}]}'};
  }});
  assert.ok(argsSeen[0].includes('location[directory]=/tmp/project'));
+});
+
+test('missing runtime skill registration is never reported as complete',()=>{
+ const x=verifyProfile('developer',{home:'fake',run:()=>({status:0,stdout:'{"data":[]}'} )});
+ assert.equal(x.runtimeRegistrationVerified,false);
+ assert.ok(x.warnings.includes('skill_registry_unverified'));
+ assert.equal(x.discoveredSkills.length,0);
+});
+test('MCP connection errors remain explicit while bootstrap stays observable',()=>{
+ const x=verifyProfile('ui',{home:'fake',run:(_cmd,args)=>{
+  if(args[0]==='mcp')return {status:0,stdout:'chrome-devtools disconnected'};
+  return {status:0,stdout:'{"data":[{"id":"product-acceptance"},{"id":"web-design-guidelines"}]}'};
+ }});
+ assert.equal(x.registrationStatus,'partial');
+ assert.deepEqual(x.connectedMcp,[]);
+ assert.ok(x.warnings.includes('mcp_disconnected'));
 });

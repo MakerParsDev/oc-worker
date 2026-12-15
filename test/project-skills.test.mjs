@@ -24,6 +24,9 @@ test('installs approved project skills while leaving git checkout clean',()=>{
   assert.equal(status.trim(),'');
   assert.match(readFileSync(join(f.dir,'.git','info','exclude'),'utf8'),/\/\.opencode\/skills\/worker\//);
   assert.ok(existsSync(join(f.dir,'.opencode','opencode.json')));
+  const cfg=JSON.parse(readFileSync(join(f.dir,'.opencode','opencode.json'),'utf8'));
+  assert.equal(cfg.instructions.length,2);
+  assert.ok(cfg.instructions.every(path=>existsSync(path)));
  }finally{f.cleanup();}
 });
 test('a pre-existing reserved worker directory is never overwritten',()=>{

@@ -74,3 +74,10 @@ test('existing checkout edits are rejected before model execution',async()=>{
   try{await assert.rejects(runTask(task,f.options),/start clean at exact SHA/);}
   finally{f.cleanup();}
 });
+
+test('an UI task cannot run without verified MCP server evidence',async()=>{
+ const f=fixture();
+ try{
+  await assert.rejects(runTask({...task,profile:'ui'},f.options),/MCP profile evidence missing/);
+ }finally{f.cleanup();}
+});

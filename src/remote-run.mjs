@@ -68,6 +68,14 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   if(!home)throw new TypeError('Missing private worker home');
   const output=join(root,'output');
   mkdirSync(output,{recursive:true});
+  const expectedProfile=validateProfile(getProfile(validated.profile));
+  if(validated.mode==='task' && expectedProfile.mcp.length){
+    const evidenceFile=join(output,'profile-check.json');
+    if(!existsSync(evidenceFile))throw new Error('Required MCP profile evidence missing');
+    const evidence=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    if(evidence.profile!==validated.profile || expectedProfile.mcp.some(id=>!evidence.connectedMcp?.includes(id)))
+      throw new Error('Required MCP tools not connected for editing task');
+  }
   const version=JSON.parse(readFileSync(join(root,'runtime','profiles.json'),'utf8')).openCodeVersion;
   const versionResult=run('opencode',['--version'],{env:{...process.env,HOME:home}});
   if(versionResult.status!==0 || !new RegExp('(?:^|\\s)v?'+version.replace(/\./g,'\\.')+'(?:$|\\s)').test(String(versionResult.stdout).trim()))

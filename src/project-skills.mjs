@@ -31,7 +31,8 @@ export function stageProjectSkills(profileName,{target=resolve('target'),root=re
  if(append.length)appendFileSync(exclude,(prev&&!prev.endsWith('\n')?'\n':'')+append.join('\n')+'\n');
  mkdirSync(base,{recursive:true});
  const globalConfig=JSON.parse(readFileSync(join(resolve(home),'.config','opencode','opencode.json'),'utf8'));
- const config={...globalConfig,skills:[base]};
+ const config={...globalConfig,skills:[base],
+   instructions:p.skills.map(id=>join(base,id,'SKILL.md'))};
  writeFileSync(projectConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600});
  for(const id of p.skills){
    const to=join(base,id);
