@@ -32,7 +32,7 @@ function Get-RunDetails([string]$id){
 if($Operation -eq 'dispatch'){
   if($issue.status -notin @('backlog','todo','in_progress') -or $issue.assignee_id){throw 'Issue cannot be manually dispatched'}
   $priorDispatches=@($comments | Where-Object {$_.content -match '^Worker dispatch: https://github.com/parsfilo/oc-worker/actions/runs/[0-9]+'})
-  if($priorDispatches.Count -ge 2){throw 'Retry limit reached for issue'}
+  if($priorDispatches.Count -ge 3){throw 'Retry limit reached for issue'}
   foreach($prior in $priorDispatches){
     $match=[regex]::Match($prior.content,'^Worker dispatch: https://github.com/parsfilo/oc-worker/actions/runs/([1-9][0-9]*)')
     if(!$match.Success){throw 'Malformed prior dispatch record'}

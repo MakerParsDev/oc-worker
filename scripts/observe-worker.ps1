@@ -57,7 +57,26 @@ for($i=0;$i -lt $MaxPolls;$i++){
       & (Join-Path $root 'scripts/worker-controller.ps1') -Operation complete -WorkspaceId $WorkspaceId -ProjectId $ProjectId -IssueId $IssueId -RunId $RunId
       if(!$?){throw 'Receipt reconciliation failed'}
     }else{
-      Publish 'failure' ('Result requires investigation. Check the failing step and artifact; issue is not complete. '+$runUrl)
+      $linkParts=$link[0].content -split ' \| '
+      $candidateFound=$false
+      if($linkParts.Count -eq 6 -and $linkParts[2] -eq 'task' -and $linkParts[4] -eq $repo -and $linkParts[5] -match '^[a-f0-9]{40}$'){
+        $temp=Join-Path $env:TEMP ('observe-candidate-'+$RunId+'-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $temp | Out-Null
+        try{
+          gh run download $RunId -R $repo -n ('worker-result-'+$RunId) -D $temp 2>$null | Out-Null
+          if($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $temp 'patch.diff'))){
+            $check=node (Join-Path $root 'src/patch-policy.mjs') $repo $linkParts[5] $temp 2>$null
+            if($LASTEXITCODE -eq 0){
+              $evidence=$check | ConvertFrom-Json
+              if($evidence.readyForReview){
+                Publish 'patch_candidate' ('A partial code patch with independent passing tests is ready for trusted review. Model outcome '+$evidence.modelOutcome+'. Run '+$runUrl)
+                $candidateFound=$true
+              }
+            }
+          }
+        }finally{Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue}
+      }
+      if(!$candidateFound){Publish 'failure' ('Result requires investigation. Check the failing step and artifact; issue is not complete. '+$runUrl)}
     }
     exit 0
   }

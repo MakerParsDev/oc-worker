@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -73,8 +74,15 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
     throw new Error('Pinned OpenCode version mismatch');
   const result={version:1,mode:validated.mode,profile:validated.profile,
     repository:validated.repository,sha:validated.sha||null,model:null,
-    status:'bootstrap_verified',modelExecuted:false,patchAvailable:false};
+    status:'bootstrap_verified',modelExecuted:false,patchAvailable:false,
+    modelOutcome:null,patchSha256:null,validation:'not_run'};
   if(validated.mode==='bootstrap')return result;
+  if(validated.mode==='task'){
+    const before=run('git',['-C',target,'rev-parse','HEAD']);
+    const dirty=run('git',['-C',target,'status','--porcelain','--untracked-files=all']);
+    if(before.status!==0 || before.stdout.trim()!==validated.sha || dirty.status!==0 || dirty.stdout.trim())
+      throw new Error('Target checkout must start clean at exact SHA');
+  }
   const listed=run('opencode',['models'],{env:{...process.env,HOME:home}});
   if(listed.status!==0)throw new Error('Unable to list runtime models');
   const ids=String(listed.stdout).split(/\r?\n/).filter(x=>/^opencode\/[a-z0-9._-]+$/.test(x));
@@ -93,7 +101,8 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   const outcome=classifyModelOutput(generated,validated.mode==='smoke');
   result.modelExecuted=true;
   result.status=outcome.status;
-  if(validated.mode==='task' && result.status==='succeeded'){
+  result.modelOutcome=outcome.status;
+  if(validated.mode==='task'){
     const current=run('git',['-C',target,'rev-parse','HEAD']);
     if(current.status!==0 || current.stdout.trim()!==validated.sha)throw new Error('Target HEAD changed');
     const staged=run('git',['-C',target,'add','-N','--','.']);
@@ -104,7 +113,22 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
     if(diff.stdout.trim()){
       writeFileSync(join(output,'patch.diff'),diff.stdout,{mode:0o600});
       result.patchAvailable=true;
-    }else result.status='no_changes';
+      result.patchSha256=createHash('sha256').update(diff.stdout).digest('hex');
+      // A provider limit or interrupted model cannot erase already-edited files.
+      // A patch remains reviewable but never counts as a completed agent task.
+      if(result.status!=='succeeded')result.status='patch_needs_review';
+      const manifest=join(target,'package.json');
+      if(existsSync(manifest)){
+        const pkg=JSON.parse(readFileSync(manifest,'utf8'));
+        if(pkg.scripts?.test){
+          const check=run('npm',['test'],{cwd:target,timeout:120000,
+            env:{...process.env,GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}});
+          result.validation=check.status===0?'passed':'failed';
+          if(check.status!==0)result.status='patch_needs_review';
+        }else result.validation='no_test_script';
+      }else result.validation='no_package_json';
+      if(result.validation!=='passed')result.status='patch_needs_review';
+    }else if(result.status==='succeeded')result.status='no_changes';
   }
   return result;
 }
