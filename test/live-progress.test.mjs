@@ -24,10 +24,16 @@ test('reader refuses wrong run, attempt, SHA, batch or cursor',()=>{
  for(const bad of [{...id,runId:'9'},{...id,attempt:2},{...id,headSha:'b'.repeat(40)},{...id,batch:2}])assert.throws(()=>summarizeSnapshot(snap,bad));
  assert.throws(()=>summarizeSnapshot({...snap,through:4},id));
  assert.throws(()=>createSnapshot(event('step_start'),id,2));
- assert.throws(()=>createSnapshot(event('step_start'),{...id,batch:13}));
+ assert.throws(()=>createSnapshot(event('step_start'),{...id,batch:37}));
 });
 test('invalid or oversized source and invalid timestamps fail closed',()=>{
  assert.throws(()=>createSnapshot('x'.repeat(600000),id));
  assert.throws(()=>createSnapshot('invalid\n',id));
  assert.throws(()=>createSnapshot(event('step_start',{at:'unknown'}),id));
+});
+
+test('approved repository scope tool keeps a safe name but no tool input',()=>{
+ const snap=createSnapshot(event('tool_use',{tool:'repo-scope_current',toolStatus:'completed',input:'sensitive'}),id);
+ assert.equal(snap.events[0].tool,'repo-scope_current');
+ assert.equal('input' in snap.events[0],false);
 });

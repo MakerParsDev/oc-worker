@@ -1,4 +1,8 @@
-import {manage,liveEnvelope} from './live-session.mjs';
+import {verifyProfile} from './profile-verify.mjs';
+import {runTargetCheck,documentationOnly} from './target-check.mjs';
+import {verifyTaskRuntime,selectTaskRuntime} from './runtime-selection.mjs';
+import {manage,liveEnvelope,derive,decode,readMail} from './live-session.mjs';
+import {workerManaged} from './managed-worker/worker.mjs';
 import {installationScope,defaultScope} from './installation.mjs';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -12,10 +16,10 @@ import { createTelemetrySink, streamOpenCode } from './telemetry.mjs';
 import {decodeEnvelope} from './public-quality.mjs';
 import {createQualitySession} from './quality-live-mcp.mjs';
 
-export function requireDeveloperRules(report){
-  if(report?.version!==1||report.profile!=='developer'||report.policyVersion!==1||
+export function requireDeveloperRules(report,profile='developer',mcp=[],plugins=null){
+  if(report?.version!==1||report.profile!==profile||report.policyVersion!==1||
     report.rulesVerified!==true||report.runtimeRegistrationVerified!==true||
-    !Array.isArray(report.connectedMcp)||report.connectedMcp.length||
+    JSON.stringify(report.connectedMcp)!==JSON.stringify(mcp)||(plugins?.length&&JSON.stringify(report.loadedPlugins)!==JSON.stringify(plugins))||
     !Array.isArray(report.warnings)||report.warnings.length)
     throw new Error('Developer profile rules were not verified');
 }
@@ -27,10 +31,16 @@ export function validateTask(raw,scope=defaultScope) {
   const match=/^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9][A-Za-z0-9_.-]*)$/.exec(repository);
   if(!match || (!scope.owners.has(match[1])&&!scope.repositories.has(repository))) throw new TypeError('Target owner is not authorized');
   if(raw.sha && !/^[a-f0-9]{40}$/.test(raw.sha)) throw new TypeError('Target ref must be a full SHA');
-  const prompt=raw.prompt??'';
+  const rawPrompt=raw.prompt??'';
+  if(typeof rawPrompt!=='string'||rawPrompt.length>1800)throw new TypeError('Invalid public task description');
+  const managed=/^oc-task-v1:([a-zA-Z0-9_-]{43}):([\s\S]+)$/.exec(rawPrompt);
+  if(rawPrompt.startsWith('oc-task-v1:')&&!managed)throw new TypeError('Invalid managed task');
+  const prompt=managed?managed[2]:rawPrompt;
+  if(managed&&(mode!=='task'||!['developer','maintenance'].includes(profile.name)||raw.qualityEnvelope||prompt.startsWith('oc-live-v1:')))
+    throw new TypeError('Invalid managed task scope');
   if(typeof prompt!=='string' || prompt.length>1800 || /gh[pousr]_|github_pat_|mul_[a-zA-Z0-9]{12}|-----BEGIN|doppler_[A-Za-z0-9]+/i.test(prompt))
     throw new TypeError('Invalid public task description');
-  if(mode==='task' && (!raw.sha || !prompt.trim() || profile.mode!=='edit'))
+  if(mode==='task' && (!raw.sha || !prompt.trim() || (profile.mode!=='edit'&&!(profile.name==='review'&&raw.runtimeDigest))))
     throw new TypeError('Editing requires a public task, exact SHA and editing profile');
   if(mode==='smoke' && prompt) throw new TypeError('Smoke prompt is fixed');
   if(mode==='telemetry-probe' && (prompt || repository!=='parsfilo/oc-worker' || !raw.sha || profile.name!=='developer')) throw new TypeError('Invalid telemetry probe scope');
@@ -49,7 +59,12 @@ export function validateTask(raw,scope=defaultScope) {
        (mode==='task'?!v.findings.length:v.findings.length!==0||prompt!==''))
       throw new TypeError('Quality scope does not match task');
   }else if(typeof qualityEnvelope!=='string')throw new TypeError('Invalid quality envelope');
-  return {mode,profile:profile.name,repository,sha:raw.sha??'',prompt,model,...(qualityEnvelope?{qualityEnvelope}:{})};
+  const runtimeDigest=raw.runtimeDigest??'';
+  if(profile.name==='maintenance'&&!runtimeDigest)throw new TypeError('Maintenance requires an attested runtime');
+  if(typeof runtimeDigest!=='string'||(runtimeDigest&&(!/^[a-f0-9]{64}$/.test(runtimeDigest)||mode!=='task'||
+    !['developer','maintenance','review'].includes(profile.name)||qualityEnvelope||prompt.startsWith('oc-live-v1:'))))
+    throw new TypeError('Invalid selected task runtime');
+  return {mode,profile:profile.name,repository,sha:raw.sha??'',prompt,model,...(runtimeDigest?{runtimeDigest}:{}),...(managed?{managedPeer:managed[1]}:{}),...(qualityEnvelope?{qualityEnvelope}:{})};
 }
 // A generic 429, another model, partial output or any ambiguous error ends the run.
 export function canRetryModel(result,model){
@@ -131,11 +146,23 @@ export function summarizeQualityProbe(reply,envelope){
  }catch{return {verified:false,reason:'evidence_unverified',providers:[]};}
 }
 export async function runTask(task,{root=resolve('.'),target=resolve('target'),home=process.env.OC_WORKER_HOME,run=exec,
-  catalog=fetchCatalog, runModel=streamOpenCode, sinkFactory=createTelemetrySink,pause=delay,scope=defaultScope}={}) {
+  catalog=fetchCatalog, runModel=streamOpenCode,runManaged=workerManaged, sinkFactory=createTelemetrySink,pause=delay,scope=defaultScope}={}) {
   const validated=validateTask(task,scope);
   if(!home)throw new TypeError('Missing private worker home');
   const output=join(root,'output');
   mkdirSync(output,{recursive:true});
+  const runtimeSelection=selectTaskRuntime(validated.runtimeDigest,{worker:process.env.GITHUB_REPOSITORY,
+    workerSha:process.env.GITHUB_SHA,target:validated.repository,targetSha:validated.sha,
+    profile:validated.profile,root,checkout:target,home});
+  const runtimeDigest=runtimeSelection?.digest;
+  if(runtimeSelection){
+    const report=JSON.parse(readFileSync(join(output,'profile-check.json'),'utf8'));
+    requireDeveloperRules(report,validated.profile,runtimeSelection.mcp,runtimeSelection.plugins);
+    for(const field of ['discoveredSkills','installedSkillIds']){
+      if(JSON.stringify(report[field])!==JSON.stringify(runtimeSelection.ids))
+        throw Error('Registered skill bundle did not match the reviewed plan');
+    }
+  }
   const expectedProfile=validateProfile(getProfile(validated.profile));
   if(validated.qualityEnvelope)expectedProfile.mcp.push('quality-live');
   if((validated.mode==='task'||validated.qualityEnvelope) && expectedProfile.mcp.length){
@@ -152,7 +179,7 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   const result={version:1,mode:validated.mode,profile:validated.profile,
     repository:validated.repository,sha:validated.sha||null,model:null,
     status:'bootstrap_verified',modelExecuted:false,patchAvailable:false,
-    modelOutcome:null,patchSha256:null,validation:'not_run'};
+    modelOutcome:null,patchSha256:null,validation:'not_run',...(runtimeDigest?{runtimeDigest}:{})};
   if(validated.prompt.startsWith('oc-live-v1:')){
     const {mode}=liveEnvelope(validated.prompt);
     let model=null;
@@ -198,20 +225,35 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
   const ids=String(listed.stdout).split(/\r?\n/).filter(x=>/^opencode\/[a-z0-9._-]+$/.test(x));
   const modelCatalog=await catalog();
   const sink=sinkFactory(output);
-  const restricted=validated.profile==='developer'&&!validated.qualityEnvelope;
+  const readOnly=runtimeSelection?.mode==='read';
+  const restricted=((validated.profile==='developer'||runtimeSelection)&&!validated.qualityEnvelope)||readOnly;
   const prompt=validated.mode==='smoke'?
     'Synthetic arithmetic check. Do not use tools or inspect files. Reply only with the decimal result of 17 * 19 + 7.':
     validated.prompt+'\nDo not create commits, publish, or change git remotes. Keep modifications within this checkout.'+
-      (restricted?' Edit files directly. The runner executes tests after your edit.':' Run relevant tests.');
+      (readOnly?' Read only. Report concise source-backed findings with file paths; do not edit, run shell commands, or publish.':
+      restricted?' Edit files directly. The runner executes tests after your edit.':' Run relevant tests.')+
+      (runtimeSelection?.mcp.length?' Use the repo-scope current tool if you need to confirm the exact task revision.':'');
   const attempts=[];
-  const maxAttempts=validated.model==='auto'?3:1;
+  const maxAttempts=validated.managedPeer?1:validated.model==='auto'?3:1;
   for(let n=0;n<maxAttempts;n++){
     const model=selectModel(modelCatalog,ids,validated.model,false,attempts.map(x=>x.model));
-    const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'?'plan':'build',
+    const cmd=['run','--standalone','--model',model,'--agent',validated.mode==='smoke'||readOnly?'plan':'build',
       '--format','json'];
     if(validated.mode==='task'&&!restricted)cmd.push('--auto');
     cmd.push(prompt);
-    const generated=await runModel('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,
+    const generated=validated.managedPeer?
+        await runManaged({peer:validated.managedPeer,approved:prompt,model,target,output,env:{...process.env,HOME:home},
+          protocol:{derive,decode,readMail},
+          ...((runtimeSelection?.plugins.length||runtimeSelection?.mcp.length)?{verifyRuntime:({url,password})=>{
+            const report=verifyProfile(validated.profile,{home,cwd:target,root,serverUrl:url,managedModel:model,attempts:5,
+              deadline:Date.now()+25000,env:{...process.env,OPENCODE_PASSWORD:password}});
+            requireDeveloperRules(report,validated.profile,runtimeSelection.mcp,runtimeSelection.plugins);
+            for(const field of ['discoveredSkills','installedSkillIds']){
+              if(JSON.stringify(report[field])!==JSON.stringify(runtimeSelection.ids))throw Error('Managed runtime skill mismatch');
+            }
+            writeFileSync(join(output,'profile-check.json'),JSON.stringify({...report,runtimeInstance:'managed'}),{mode:0o600});
+          }}:{})}):
+        await runModel('opencode',cmd,{cwd:target,env:{...process.env,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),OPENCODE_CONFIG_DIR:join(home,'.config','opencode'),
       GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}},line=>sink.onLine(line));
     const outcome=classifyModelOutput(generated,validated.mode==='smoke');
     attempts.push({model,status:outcome.status});
@@ -219,6 +261,18 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
     result.modelExecuted=true;
     result.status=outcome.status;
     result.modelOutcome=outcome.status;
+    if(readOnly&&outcome.status==='succeeded'){
+      let review='';
+      for(const line of String(generated.stdout??'').split(/\r?\n/)){
+        try{
+          const item=JSON.parse(line);
+          if(item.type==='text'&&typeof item.part?.text==='string')review=(review+item.part.text).slice(0,6000);
+        }catch{}
+      }
+      review=review.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,'').trim();
+      if(review&&!/gh[pousr]_|github_pat_|mul_[a-zA-Z0-9]{12}|-----BEGIN|doppler_[A-Za-z0-9]+/i.test(review))result.review=review;
+      else result.status='review_unavailable';
+    }
     if(validated.model!=='auto' || n===maxAttempts-1 || !canRetryModel(generated,model))
       break;
     if(validated.mode==='task'){
@@ -230,6 +284,14 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
     if(!remaining.length)break;
   }
   result.attempts=attempts;
+  if(readOnly){
+    const head=run('git',['-C',target,'rev-parse','HEAD']);
+    const status=run('git',['-C',target,'status','--porcelain','--untracked-files=all']);
+    if(head.status!==0||head.stdout.trim()!==validated.sha||status.status!==0||status.stdout.trim())
+      throw Error('Read-only review altered the target checkout');
+    if(result.status==='succeeded')result.status='review_completed';
+    return result;
+  }
   if(validated.mode==='task'){
     const current=run('git',['-C',target,'rev-parse','HEAD']);
     if(current.status!==0 || current.stdout.trim()!==validated.sha)throw new Error('Target HEAD changed');
@@ -245,20 +307,21 @@ export async function runTask(task,{root=resolve('.'),target=resolve('target'),h
       // A provider limit or interrupted model cannot erase already-edited files.
       // A patch remains reviewable but never counts as a completed agent task.
       if(result.status!=='succeeded')result.status='patch_needs_review';
-      const manifest=join(target,'package.json');
-      if(existsSync(manifest)){
-        const pkg=JSON.parse(readFileSync(manifest,'utf8'));
-        if(pkg.scripts?.test){
-          const check=run('npm',['test'],{cwd:target,timeout:120000,
-            env:{...process.env,GITHUB_TOKEN:'',GH_TOKEN:'',MULTICA_TOKEN:'',DOPPLER_TOKEN:''}});
-          result.validation=check.status===0?'passed':'failed';
-          if(check.status!==0)result.status='patch_needs_review';
-        }else result.validation='no_test_script';
-      }else result.validation='no_package_json';
-      if(result.validation!=='passed')result.status='patch_needs_review';
+      // The patch was captured above, so installing dependencies cannot change it.
+      // A completed run that only touched documentation skips the target's suite; the platform decides again from the patch.
+      const names=result.status==='succeeded'?run('git',['-C',target,'diff','--name-status','--no-renames','HEAD','--']):null;
+      result.validation=names?.status===0&&documentationOnly(names.stdout)?'docs_only':runTargetCheck(target,run);
+      // A repository without a root package.json has nothing this runner can execute (Gradle, Python, Go and so on).
+      // A completed change there stays succeeded and says so; the platform keeps it a draft and the repository's own checks decide.
+      const unchecked=result.validation==='no_package_json'&&result.status==='succeeded';
+      if(!['passed','docs_only'].includes(result.validation)&&!unchecked)result.status='patch_needs_review';
     }else if(result.status==='succeeded')result.status='no_changes';
   }
   return result;
+}
+export function workerExitCode({mode,profile,status}){
+  if(mode==='task'&&profile==='review'&&status==='review_completed')return 0;
+  return mode==='live'||['bootstrap_verified','telemetry_probe_verified','succeeded','no_changes'].includes(status)?0:2;
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const args=process.argv.slice(2);
@@ -267,21 +330,23 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
     if(args[0]==='validate'){
       const task=validateTask({mode:process.env.OC_MODE,profile:process.env.OC_PROFILE,
         repository:process.env.OC_TARGET_REPO,sha:process.env.OC_TARGET_SHA,
-        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL,qualityEnvelope:process.env.OC_QUALITY_ENVELOPE},scope);
+        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL,runtimeDigest:process.env.OC_RUNTIME_DIGEST,qualityEnvelope:process.env.OC_QUALITY_ENVELOPE},scope);
+      verifyTaskRuntime(task.runtimeDigest,{worker:process.env.GITHUB_REPOSITORY,workerSha:process.env.GITHUB_SHA,
+        target:task.repository,targetSha:task.sha,profile:task.profile,root:resolve('.')});
       console.log(JSON.stringify({valid:true,mode:task.mode,profile:task.profile}));
     }else if(args[0]==='run'){
       const output=resolve('output');
       mkdirSync(output,{recursive:true});
-      if(process.env.OC_PROFILE==='developer'&&!process.env.OC_QUALITY_ENVELOPE){
+      if(process.env.OC_PROFILE==='developer'&&!process.env.OC_QUALITY_ENVELOPE&&!process.env.OC_RUNTIME_DIGEST){
         const report=JSON.parse(readFileSync(join(output,'profile-check.json'),'utf8'));
         requireDeveloperRules(report);
       }
       const result=await runTask({mode:process.env.OC_MODE,profile:process.env.OC_PROFILE,
         repository:process.env.OC_TARGET_REPO,sha:process.env.OC_TARGET_SHA,
-        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL,qualityEnvelope:process.env.OC_QUALITY_ENVELOPE},{scope});
+        prompt:process.env.OC_PROMPT,model:process.env.OC_MODEL,runtimeDigest:process.env.OC_RUNTIME_DIGEST,qualityEnvelope:process.env.OC_QUALITY_ENVELOPE},{scope});
       writeFileSync(join(output,'result.json'),JSON.stringify(result,null,2)+'\n');
       console.log(JSON.stringify({status:result.status,model:result.model,patchAvailable:result.patchAvailable}));
-      if(result.mode!=='live'&&!['bootstrap_verified','telemetry_probe_verified','succeeded','no_changes'].includes(result.status))process.exitCode=2;
+      process.exitCode=workerExitCode(result);
     }else throw new TypeError('Usage: node src/remote-run.mjs validate|run');
   }catch(error){console.error('Worker failed: '+error.message);process.exitCode=1;}
 }
